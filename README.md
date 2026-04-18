@@ -10,6 +10,8 @@ Extension Chrome MV3 pour visualiser les connexions reseau faites pendant la nav
 - Controle de zoom dans la popup et le dashboard.
 - Filtre/tri par type de ressource reseau.
 - Blocage de domaines via des regles dynamiques Chrome.
+- Blocage automatique optionnel d'une liste embarquee de domaines publicitaires et trackers connus.
+- Import automatique EasyList/EasyPrivacy depuis `easylist.to`, sans fichier manuel.
 - Mise en pause de la capture.
 - Effacement par onglet ou global.
 - Separation visuelle entre page courante, domaines internes, domaines tiers et erreurs.
@@ -28,6 +30,8 @@ Extension Chrome MV3 pour visualiser les connexions reseau faites pendant la nav
 - Cliquer sur un node pour voir son volume, ses erreurs et son role.
 - Utiliser le select `Type` pour isoler les scripts, images, XHR/fetch, fonts, etc.
 - Utiliser `Bloquer` sur un domaine selectionne pour bloquer ses futures requetes.
+- Activer `Auto pub/trackers` pour appliquer la liste integree. Un domaine debloque depuis le graphe devient autorise localement meme s'il vient de cette liste.
+- Utiliser `Importer EasyList/EasyPrivacy` pour telecharger les listes officielles et ajouter les domaines compatibles au blocage automatique.
 - Utiliser l'icone dashboard pour ouvrir la vue detaillee.
 
 ## Structure
@@ -43,4 +47,8 @@ src/
 
 ## Notes techniques
 
-Chrome demande les permissions `webRequest`, `declarativeNetRequest`, `tabs`, `storage` et les permissions d'hote `http://*/*` / `https://*/*`. `webRequest` observe les connexions, tandis que `declarativeNetRequest` applique les blocages. Les donnees sont limitees et stockees dans `chrome.storage.local` pour survivre au redemarrage du service worker.
+Chrome demande les permissions `webRequest`, `declarativeNetRequest`, `tabs`, `storage` et les permissions d'hote `http://*/*` / `https://*/*`. `webRequest` observe les connexions, tandis que `declarativeNetRequest` applique les blocages manuels et le blocage automatique embarque. Les donnees sont limitees et stockees dans `chrome.storage.local` pour survivre au redemarrage du service worker.
+
+La liste automatique integree reste disponible hors ligne. Le bouton d'import recupere EasyList et EasyPrivacy depuis `https://easylist.to/easylist/easylist.txt` et `https://easylist.to/easylist/easyprivacy.txt`, puis extrait uniquement les regles reseau simples au format domaine, par exemple `||example.com^`. Les regles cosmetiques et les regles trop specifiques a un chemin ne sont pas importees.
+
+L'import utilise 95% du plafond de regles dynamiques Chrome. Le plafond Chrome actuel pour les regles dynamiques `block` est 30000, donc l'extension se limite a 28500 regles actives et garde 5% de marge. Les regles manuelles et la liste integree sont deduites de ce budget avant d'importer EasyList/EasyPrivacy.

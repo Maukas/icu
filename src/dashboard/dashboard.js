@@ -13,6 +13,7 @@ const selectedRole = document.querySelector("#selectedRole");
 const typeList = document.querySelector("#typeList");
 const requestList = document.querySelector("#requestList");
 const pauseButton = document.querySelector("#pauseButton");
+const captureStatus = document.querySelector("#captureStatus");
 const clearAllButton = document.querySelector("#clearAllButton");
 const typeFilter = document.querySelector("#typeFilter");
 const zoomInButton = document.querySelector("#zoomInButton");
@@ -20,9 +21,17 @@ const zoomOutButton = document.querySelector("#zoomOutButton");
 const zoomResetButton = document.querySelector("#zoomResetButton");
 const blockButton = document.querySelector("#blockButton");
 const blockedList = document.querySelector("#blockedList");
+const autoBlockToggle = document.querySelector("#autoBlockToggle");
+const autoBlockStatus = document.querySelector("#autoBlockStatus");
+const importEasyListsButton = document.querySelector("#importEasyListsButton");
+const importStatus = document.querySelector("#importStatus");
 
+let autoBlockEnabled = false;
+let autoBlocklistSize = 0;
+let autoBlockedHosts = [];
 let blockedHosts = [];
 let graphs = [];
+let importedMeta = null;
 let selectedTabId = new URLSearchParams(location.search).get("tabId") || "";
 let selectedGraph = null;
 let selectedNodeId = "";
@@ -47,7 +56,11 @@ async function refresh() {
   }
 
   graphs = response.graphs || [];
+  autoBlockEnabled = Boolean(response.autoBlockEnabled);
+  autoBlocklistSize = Number(response.autoBlocklistSize || 0);
+  autoBlockedHosts = response.autoBlockedHosts || [];
   blockedHosts = response.blockedHosts || [];
+  importedMeta = response.importedMeta || null;
   paused = Boolean(response.paused);
   if (!selectedTabId && graphs.length) {
     selectedTabId = String(graphs[0].tabId);
@@ -58,6 +71,8 @@ async function refresh() {
   }
 
   updatePauseButton();
+  updateAutoBlockToggle();
+  updateImportStatus();
   populateTypeFilter();
   renderTabs();
   renderMetrics();
@@ -228,6 +243,10 @@ function createTypeOption(type) {
 
 function renderBlockedHosts() {
   blockedList.replaceChildren();
+  autoBlockStatus.textContent = autoBlockEnabled
+    ? `Auto actif: ${autoBlockedHosts.length}/${autoBlocklistSize} domaines integres`
+    : `Auto inactif: ${autoBlocklistSize} domaines integres`;
+
   if (!blockedHosts.length) {
     const pill = document.createElement("span");
     pill.className = "pill";
@@ -236,7 +255,7 @@ function renderBlockedHosts() {
     return;
   }
 
-  blockedHosts.forEach((host) => {
+  blockedHosts.slice(0, 150).forEach((host) => {
     const pill = document.createElement("button");
     pill.type = "button";
     pill.className = "pill pill-button";
@@ -253,6 +272,27 @@ function renderBlockedHosts() {
     });
     blockedList.appendChild(pill);
   });
+
+  if (blockedHosts.length > 150) {
+    const extra = document.createElement("span");
+    extra.className = "pill";
+    extra.textContent = `+${blockedHosts.length - 150} autres`;
+    blockedList.appendChild(extra);
+  }
+}
+
+function updateImportStatus(message = "") {
+  if (message) {
+    importStatus.textContent = message;
+    return;
+  }
+  if (!importedMeta || !importedMeta.hostCount) {
+    importStatus.textContent = `Liste integree: ${autoBlocklistSize} domaines`;
+    return;
+  }
+  const date = importedMeta.importedAt ? new Date(importedMeta.importedAt).toLocaleDateString("fr-CA") : "";
+  const suffix = importedMeta.truncated ? " (limite atteinte)" : "";
+  importStatus.textContent = `EasyList/EasyPrivacy: ${importedMeta.hostCount} domaines${suffix}${date ? ` - ${date}` : ""}`;
 }
 
 function updateBlockButton() {
@@ -262,6 +302,13 @@ function updateBlockButton() {
   blockButton.classList.toggle("is-blocked", Boolean(isBlocked));
   blockButton.textContent = !canBlock ? "Blocage indisponible" : (isBlocked ? "Debloquer domaine" : "Bloquer domaine");
   blockButton.title = !canBlock ? "Selectionne un domaine de requete" : `${isBlocked ? "Debloquer" : "Bloquer"} ${selectedNode.id}`;
+}
+
+function updateAutoBlockToggle() {
+  autoBlockToggle.checked = autoBlockEnabled;
+  autoBlockToggle.title = autoBlockEnabled
+    ? `Blocage auto actif: ${autoBlocklistSize} domaines integres`
+    : `Blocage auto inactif: ${autoBlocklistSize} domaines integres`;
 }
 
 function roleLabel(role) {
@@ -282,13 +329,24 @@ function updatePauseButton() {
   pauseButton.innerHTML = paused
     ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7L8 5Z"/></svg>'
     : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>';
+  captureStatus.classList.toggle("is-paused", paused);
+  captureStatus.textContent = paused ? "Capture en pause" : "Capture active";
 }
 
 pauseButton.addEventListener("click", async () => {
-  const response = await sendMessage({ type: "SET_PAUSED", paused: !paused });
-  if (response && response.ok) {
+  const nextPaused = !paused;
+  pauseButton.disabled = true;
+  try {
+    const response = await sendMessage({ type: "SET_PAUSED", paused: nextPaused });
+    if (!response || !response.ok) {
+      throw new Error((response && response.error) || "Pause impossible");
+    }
     paused = Boolean(response.paused);
     updatePauseButton();
+  } catch (error) {
+    updateImportStatus(`Erreur pause: ${error.message}`);
+  } finally {
+    pauseButton.disabled = false;
   }
 });
 
@@ -298,6 +356,59 @@ typeFilter.addEventListener("change", () => {
   selectedNode = null;
   renderMetrics();
   renderSelectedGraph();
+});
+
+autoBlockToggle.addEventListener("change", async () => {
+  const requestedState = autoBlockToggle.checked;
+  try {
+    const response = await sendMessage({
+      type: "SET_AUTO_BLOCK_ENABLED",
+      enabled: requestedState
+    });
+    if (!response || !response.ok) {
+      throw new Error((response && response.error) || "Activation impossible");
+    }
+    autoBlockEnabled = Boolean(response.autoBlockEnabled);
+    autoBlocklistSize = Number(response.autoBlocklistSize || autoBlocklistSize);
+    autoBlockedHosts = response.autoBlockedHosts || autoBlockedHosts;
+    blockedHosts = response.blockedHosts || blockedHosts;
+    importedMeta = response.importedMeta || importedMeta;
+    updateAutoBlockToggle();
+    updateImportStatus();
+    renderBlockedHosts();
+    updateBlockButton();
+    refresh().catch(() => undefined);
+  } catch (error) {
+    autoBlockToggle.checked = autoBlockEnabled;
+    updateImportStatus(`Erreur auto blocage: ${error.message}`);
+  }
+});
+
+importEasyListsButton.addEventListener("click", async () => {
+  importEasyListsButton.disabled = true;
+  importEasyListsButton.textContent = "Import en cours...";
+  updateImportStatus("Telechargement EasyList/EasyPrivacy...");
+  try {
+    const response = await sendMessage({ type: "IMPORT_EASYLISTS" });
+    if (!response || !response.ok) {
+      throw new Error((response && response.error) || "Import impossible");
+    }
+    autoBlockEnabled = Boolean(response.autoBlockEnabled);
+    autoBlocklistSize = Number(response.autoBlocklistSize || autoBlocklistSize);
+    autoBlockedHosts = response.autoBlockedHosts || autoBlockedHosts;
+    blockedHosts = response.blockedHosts || blockedHosts;
+    importedMeta = response.importedMeta || importedMeta;
+    updateAutoBlockToggle();
+    updateImportStatus();
+    renderBlockedHosts();
+    updateBlockButton();
+    refresh().catch(() => undefined);
+  } catch (error) {
+    updateImportStatus(`Erreur import: ${error.message}`);
+  } finally {
+    importEasyListsButton.disabled = false;
+    importEasyListsButton.textContent = "Importer EasyList/EasyPrivacy";
+  }
 });
 
 zoomInButton.addEventListener("click", () => renderer.zoomIn());
@@ -338,7 +449,13 @@ clearAllButton.addEventListener("click", async () => {
 
 chrome.runtime.onMessage.addListener((message) => {
   if (message && message.type === "BLOCK_RULES_UPDATED") {
+    autoBlockEnabled = Boolean(message.autoBlockEnabled);
+    autoBlocklistSize = Number(message.autoBlocklistSize || autoBlocklistSize);
+    autoBlockedHosts = message.autoBlockedHosts || autoBlockedHosts;
     blockedHosts = message.blockedHosts || blockedHosts;
+    importedMeta = message.importedMeta || importedMeta;
+    updateAutoBlockToggle();
+    updateImportStatus();
     renderBlockedHosts();
     updateBlockButton();
   }
@@ -348,5 +465,6 @@ chrome.runtime.onMessage.addListener((message) => {
 });
 
 updateBlockButton();
+updateImportStatus();
 refresh().catch(() => undefined);
 setInterval(() => refresh().catch(() => undefined), 1800);

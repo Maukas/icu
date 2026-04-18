@@ -211,7 +211,12 @@
   }
 
   function isHostBlocked(host, blockedHosts) {
-    return (blockedHosts || []).includes(host);
+    if (!host) {
+      return false;
+    }
+    return (blockedHosts || []).some((blockedHost) => {
+      return host === blockedHost || host.endsWith(`.${blockedHost}`);
+    });
   }
 
   function isBlockableNode(node) {

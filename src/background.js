@@ -4,8 +4,25 @@ const STORAGE_KEY = "icuConnectionGraphState";
 const MAX_REQUESTS_PER_TAB = 800;
 const MAX_TABS = 20;
 const BLOCK_RULE_ID_START = 1000;
+const AUTO_BLOCK_RULE_ID_START = 100000;
+const IMPORTED_BLOCK_RULE_ID_START = 200000;
+const CHROME_MAX_DYNAMIC_RULES = 30000;
+const DYNAMIC_RULE_MARGIN_RATIO = 0.05;
+const MAX_ACTIVE_BLOCK_RULES = Math.floor(CHROME_MAX_DYNAMIC_RULES * (1 - DYNAMIC_RULE_MARGIN_RATIO));
 const SAVE_DELAY_MS = 500;
 const WEB_URL_FILTER = { urls: ["http://*/*", "https://*/*"] };
+const EASYLIST_SOURCES = [
+  {
+    id: "easylist",
+    label: "EasyList",
+    url: "https://easylist.to/easylist/easylist.txt"
+  },
+  {
+    id: "easyprivacy",
+    label: "EasyPrivacy",
+    url: "https://easylist.to/easylist/easyprivacy.txt"
+  }
+];
 const BLOCKED_RESOURCE_TYPES = [
   "main_frame",
   "sub_frame",
@@ -21,10 +38,62 @@ const BLOCKED_RESOURCE_TYPES = [
   "websocket",
   "other"
 ];
+const BUILTIN_BLOCKLIST = [
+  { host: "doubleclick.net", category: "ads" },
+  { host: "googlesyndication.com", category: "ads" },
+  { host: "googleadservices.com", category: "ads" },
+  { host: "googletagservices.com", category: "ads" },
+  { host: "adsrvr.org", category: "ads" },
+  { host: "adnxs.com", category: "ads" },
+  { host: "advertising.com", category: "ads" },
+  { host: "adform.net", category: "ads" },
+  { host: "adroll.com", category: "ads" },
+  { host: "adsafeprotected.com", category: "ads" },
+  { host: "bidswitch.net", category: "ads" },
+  { host: "casalemedia.com", category: "ads" },
+  { host: "criteo.com", category: "ads" },
+  { host: "criteo.net", category: "ads" },
+  { host: "lijit.com", category: "ads" },
+  { host: "media.net", category: "ads" },
+  { host: "openx.net", category: "ads" },
+  { host: "outbrain.com", category: "ads" },
+  { host: "pubmatic.com", category: "ads" },
+  { host: "rubiconproject.com", category: "ads" },
+  { host: "sharethrough.com", category: "ads" },
+  { host: "smartadserver.com", category: "ads" },
+  { host: "taboola.com", category: "ads" },
+  { host: "triplelift.com", category: "ads" },
+  { host: "yieldmo.com", category: "ads" },
+  { host: "google-analytics.com", category: "tracker" },
+  { host: "googletagmanager.com", category: "tracker" },
+  { host: "hotjar.com", category: "tracker" },
+  { host: "fullstory.com", category: "tracker" },
+  { host: "mouseflow.com", category: "tracker" },
+  { host: "quantserve.com", category: "tracker" },
+  { host: "scorecardresearch.com", category: "tracker" },
+  { host: "segment.io", category: "tracker" },
+  { host: "mixpanel.com", category: "tracker" },
+  { host: "amplitude.com", category: "tracker" },
+  { host: "heap.io", category: "tracker" },
+  { host: "optimizely.com", category: "tracker" },
+  { host: "facebook.net", category: "tracker" },
+  { host: "connect.facebook.net", category: "tracker" }
+];
+const BUILTIN_BLOCKLIST_BY_HOST = new Map(BUILTIN_BLOCKLIST.map((entry, index) => [
+  entry.host,
+  {
+    ...entry,
+    ruleId: AUTO_BLOCK_RULE_ID_START + index
+  }
+]));
 
 let state = {
   tabs: {},
   blockedHosts: {},
+  allowedHosts: {},
+  importedHosts: {},
+  importedMeta: null,
+  autoBlockEnabled: false,
   paused: false,
   updatedAt: Date.now()
 };
@@ -49,12 +118,16 @@ function restoreState() {
       state = {
         tabs: nextState.tabs && typeof nextState.tabs === "object" ? nextState.tabs : {},
         blockedHosts: normalizeBlockedHosts(nextState.blockedHosts),
+        allowedHosts: normalizeAllowedHosts(nextState.allowedHosts),
+        importedHosts: normalizeImportedHosts(nextState.importedHosts),
+        importedMeta: normalizeImportedMeta(nextState.importedMeta),
+        autoBlockEnabled: Boolean(nextState.autoBlockEnabled),
         paused: Boolean(nextState.paused),
         updatedAt: nextState.updatedAt || Date.now()
       };
     }
   }).catch(() => {
-    state = { tabs: {}, blockedHosts: {}, paused: false, updatedAt: Date.now() };
+    state = { tabs: {}, blockedHosts: {}, allowedHosts: {}, importedHosts: {}, importedMeta: null, autoBlockEnabled: false, paused: false, updatedAt: Date.now() };
   });
 }
 
@@ -120,6 +193,64 @@ function normalizeBlockedHosts(value) {
   return blockedHosts;
 }
 
+function normalizeAllowedHosts(value) {
+  const allowedHosts = {};
+  const entries = Array.isArray(value) ? value : Object.keys(value || {});
+
+  entries.forEach((key) => {
+    const host = normalizeBlockedHost(key);
+    if (host) {
+      allowedHosts[host] = {
+        host,
+        createdAt: Number(value && value[key] && value[key].createdAt) || Date.now()
+      };
+    }
+  });
+
+  return allowedHosts;
+}
+
+function normalizeImportedHosts(value) {
+  const importedHosts = {};
+  const entries = Array.isArray(value)
+    ? value.map((host) => [host, { host }])
+    : Object.entries(value || {});
+
+  entries.slice(0, MAX_ACTIVE_BLOCK_RULES).forEach(([key, entry], index) => {
+    const host = normalizeBlockedHost((entry && entry.host) || key);
+    if (!isValidImportedHost(host)) {
+      return;
+    }
+    const ruleId = Number(entry && entry.ruleId);
+    importedHosts[host] = {
+      host,
+      ruleId: Number.isFinite(ruleId) && ruleId >= IMPORTED_BLOCK_RULE_ID_START ? ruleId : IMPORTED_BLOCK_RULE_ID_START + index,
+      category: "imported",
+      importedAt: Number(entry && entry.importedAt) || Date.now()
+    };
+  });
+
+  return importedHosts;
+}
+
+function normalizeImportedMeta(value) {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+  return {
+    importedAt: Number(value.importedAt) || 0,
+    hostCount: Number(value.hostCount) || 0,
+    parsedHostCount: Number(value.parsedHostCount) || 0,
+    truncated: Boolean(value.truncated),
+    maxDynamicRules: Number(value.maxDynamicRules) || CHROME_MAX_DYNAMIC_RULES,
+    ruleBudget: Number(value.ruleBudget) || MAX_ACTIVE_BLOCK_RULES,
+    marginRatio: Number(value.marginRatio) || DYNAMIC_RULE_MARGIN_RATIO,
+    reservedRuleCount: Number(value.reservedRuleCount) || 0,
+    sources: Array.isArray(value.sources) ? value.sources : [],
+    error: typeof value.error === "string" ? value.error : ""
+  };
+}
+
 function getHost(value) {
   if (!value || typeof value !== "string") {
     return "";
@@ -162,11 +293,93 @@ function sameSite(a, b) {
 }
 
 function getBlockedHosts() {
+  return Object.keys(getBudgetedActiveBlockEntries()).sort();
+}
+
+function getManualBlockedHosts() {
   return Object.keys(state.blockedHosts || {}).sort();
 }
 
+function getAutoBlockedHosts() {
+  if (!state.autoBlockEnabled) {
+    return [];
+  }
+
+  return Object.values(getBudgetedActiveBlockEntries())
+    .filter((entry) => entry.source === "auto" || entry.source === "imported")
+    .map((entry) => entry.host)
+    .sort();
+}
+
+function getImportedHostCount() {
+  return Object.keys(state.importedHosts || {}).length;
+}
+
+function getAllowedHosts() {
+  return Object.keys(state.allowedHosts || {}).sort();
+}
+
 function isBlockedHost(host) {
-  return Boolean(host && state.blockedHosts && state.blockedHosts[host]);
+  return Boolean(getMatchingActiveBlockEntry(host));
+}
+
+function isAutoBlockedHost(host) {
+  const autoHost = getMatchingAutomaticHost(host);
+  return Boolean(autoHost && state.autoBlockEnabled && !state.allowedHosts[autoHost]);
+}
+
+function hostMatches(host, blockedHost) {
+  return Boolean(host && blockedHost && (host === blockedHost || host.endsWith(`.${blockedHost}`)));
+}
+
+function getMatchingBuiltinHost(host) {
+  const normalizedHost = normalizeBlockedHost(host);
+  if (!normalizedHost) {
+    return "";
+  }
+  if (BUILTIN_BLOCKLIST_BY_HOST.has(normalizedHost)) {
+    return normalizedHost;
+  }
+  return BUILTIN_BLOCKLIST.find((entry) => hostMatches(normalizedHost, entry.host))?.host || "";
+}
+
+function getMatchingImportedHost(host) {
+  const normalizedHost = normalizeBlockedHost(host);
+  if (!normalizedHost) {
+    return "";
+  }
+  if (state.importedHosts[normalizedHost]) {
+    return normalizedHost;
+  }
+  return Object.keys(state.importedHosts || {}).find((entryHost) => hostMatches(normalizedHost, entryHost)) || "";
+}
+
+function getMatchingAutomaticHost(host) {
+  return getMatchingBuiltinHost(host) || getMatchingImportedHost(host);
+}
+
+function getMatchingManualHost(host) {
+  const normalizedHost = normalizeBlockedHost(host);
+  if (!normalizedHost) {
+    return "";
+  }
+  if (state.blockedHosts[normalizedHost]) {
+    return normalizedHost;
+  }
+  return Object.keys(state.blockedHosts || {}).find((blockedHost) => hostMatches(normalizedHost, blockedHost)) || "";
+}
+
+function getMatchingActiveBlockEntry(host) {
+  const normalizedHost = normalizeBlockedHost(host);
+  if (!normalizedHost) {
+    return null;
+  }
+  const entries = getBudgetedActiveBlockEntries();
+  if (entries[normalizedHost]) {
+    return entries[normalizedHost];
+  }
+  const blockedHost = Object.keys(entries).find((entryHost) => hostMatches(normalizedHost, entryHost));
+  return blockedHost ? entries[blockedHost] : null;
 }
 
 function getNextRuleId(source = state.blockedHosts) {
@@ -178,21 +391,80 @@ function getNextRuleId(source = state.blockedHosts) {
 }
 
 function createBlockRule(entry) {
+  const condition = {
+    requestDomains: [entry.host],
+    resourceTypes: BLOCKED_RESOURCE_TYPES
+  };
+  if (entry.domainType) {
+    condition.domainType = entry.domainType;
+  }
+
   return {
     id: entry.ruleId,
     priority: 1,
     action: { type: "block" },
-    condition: {
-      requestDomains: [entry.host],
-      resourceTypes: BLOCKED_RESOURCE_TYPES
-    }
+    condition
   };
+}
+
+function getActiveBlockEntries() {
+  const entries = {};
+  Object.values(state.blockedHosts || {}).forEach((entry) => {
+    entries[entry.host] = {
+      ...entry,
+      source: "manual"
+    };
+  });
+
+  if (state.autoBlockEnabled) {
+    BUILTIN_BLOCKLIST_BY_HOST.forEach((entry, host) => {
+      if (!state.allowedHosts[host] && !entries[host]) {
+        entries[host] = {
+          host,
+          ruleId: entry.ruleId,
+          category: entry.category,
+          source: "auto"
+        };
+      }
+    });
+
+    Object.values(state.importedHosts || {}).forEach((entry) => {
+      if (!state.allowedHosts[entry.host] && !entries[entry.host]) {
+        entries[entry.host] = {
+          ...entry,
+          source: "imported"
+        };
+      }
+    });
+  }
+
+  return entries;
+}
+
+function getBudgetedActiveBlockEntries() {
+  const budgetedEntries = {};
+  Object.entries(getActiveBlockEntries())
+    .slice(0, MAX_ACTIVE_BLOCK_RULES)
+    .forEach(([host, entry]) => {
+      budgetedEntries[host] = entry;
+    });
+  return budgetedEntries;
+}
+
+function getImportedHostBudget() {
+  const reservedHosts = new Set(Object.keys(state.blockedHosts || {}));
+  BUILTIN_BLOCKLIST_BY_HOST.forEach((entry, host) => {
+    if (!state.allowedHosts[host]) {
+      reservedHosts.add(host);
+    }
+  });
+  return Math.max(0, MAX_ACTIVE_BLOCK_RULES - reservedHosts.size);
 }
 
 async function syncBlockRules() {
   const rules = await chrome.declarativeNetRequest.getDynamicRules();
   const removeRuleIds = rules.map((rule) => rule.id);
-  const addRules = Object.values(state.blockedHosts || {}).map(createBlockRule);
+  const addRules = Object.values(getBudgetedActiveBlockEntries()).map(createBlockRule);
   await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds, addRules });
 }
 
@@ -200,6 +472,11 @@ async function blockHost(value) {
   const host = normalizeBlockedHost(value);
   if (!host) {
     throw new Error("Invalid host");
+  }
+  const autoHost = getMatchingAutomaticHost(host);
+  delete state.allowedHosts[host];
+  if (autoHost) {
+    delete state.allowedHosts[autoHost];
   }
   if (!state.blockedHosts[host]) {
     state.blockedHosts[host] = {
@@ -210,7 +487,7 @@ async function blockHost(value) {
   }
   await syncBlockRules();
   scheduleSave();
-  sendRuntimeMessage({ type: "BLOCK_RULES_UPDATED", blockedHosts: getBlockedHosts() });
+  sendRuntimeMessage(createBlockRulesMessage());
   sendRuntimeMessage({ type: "GRAPH_UPDATED" });
   return host;
 }
@@ -220,12 +497,185 @@ async function unblockHost(value) {
   if (!host) {
     throw new Error("Invalid host");
   }
-  delete state.blockedHosts[host];
+  const manualHost = getMatchingManualHost(host);
+  const autoHost = getMatchingAutomaticHost(host);
+
+  if (manualHost) {
+    delete state.blockedHosts[manualHost];
+  }
+  if (state.autoBlockEnabled && autoHost) {
+    state.allowedHosts[autoHost] = {
+      host: autoHost,
+      createdAt: Date.now()
+    };
+  }
   await syncBlockRules();
   scheduleSave();
-  sendRuntimeMessage({ type: "BLOCK_RULES_UPDATED", blockedHosts: getBlockedHosts() });
+  sendRuntimeMessage(createBlockRulesMessage());
   sendRuntimeMessage({ type: "GRAPH_UPDATED" });
-  return host;
+  return manualHost || autoHost || host;
+}
+
+async function setAutoBlockEnabled(enabled) {
+  state.autoBlockEnabled = Boolean(enabled);
+  await syncBlockRules();
+  scheduleSave();
+  sendRuntimeMessage(createBlockRulesMessage());
+  sendRuntimeMessage({ type: "GRAPH_UPDATED" });
+  return state.autoBlockEnabled;
+}
+
+async function importEasyLists() {
+  const importedAt = Date.now();
+  const hostSources = new Map();
+  const sources = [];
+  const previousImportedHosts = state.importedHosts;
+  const previousImportedMeta = state.importedMeta;
+  const previousAutoBlockEnabled = state.autoBlockEnabled;
+
+  for (const source of EASYLIST_SOURCES) {
+    const response = await fetch(source.url, { cache: "no-store" });
+    if (!response.ok) {
+      throw new Error(`${source.label}: HTTP ${response.status}`);
+    }
+
+    const text = await response.text();
+    const parsedHosts = parseAdblockDomainRules(text);
+    parsedHosts.forEach((host) => {
+      if (!hostSources.has(host)) {
+        hostSources.set(host, new Set());
+      }
+      hostSources.get(host).add(source.id);
+    });
+    sources.push({
+      id: source.id,
+      label: source.label,
+      url: source.url,
+      parsedHostCount: parsedHosts.length
+    });
+  }
+
+  const allHosts = Array.from(hostSources.keys()).sort();
+  const importedHostBudget = getImportedHostBudget();
+  const selectedHosts = allHosts.slice(0, importedHostBudget);
+  const importedHosts = {};
+
+  selectedHosts.forEach((host, index) => {
+    importedHosts[host] = {
+      host,
+      ruleId: IMPORTED_BLOCK_RULE_ID_START + index,
+      category: "imported",
+      lists: Array.from(hostSources.get(host) || []),
+      importedAt
+    };
+  });
+
+  state.importedHosts = importedHosts;
+  state.importedMeta = {
+    importedAt,
+    hostCount: selectedHosts.length,
+    parsedHostCount: allHosts.length,
+    truncated: allHosts.length > selectedHosts.length,
+    maxDynamicRules: CHROME_MAX_DYNAMIC_RULES,
+    ruleBudget: MAX_ACTIVE_BLOCK_RULES,
+    marginRatio: DYNAMIC_RULE_MARGIN_RATIO,
+    reservedRuleCount: MAX_ACTIVE_BLOCK_RULES - importedHostBudget,
+    sources,
+    error: ""
+  };
+  state.autoBlockEnabled = true;
+  try {
+    await syncBlockRules();
+  } catch (error) {
+    state.importedHosts = previousImportedHosts;
+    state.importedMeta = previousImportedMeta;
+    state.autoBlockEnabled = previousAutoBlockEnabled;
+    await syncBlockRules().catch(() => undefined);
+    throw error;
+  }
+  scheduleSave();
+  sendRuntimeMessage(createBlockRulesMessage());
+  sendRuntimeMessage({ type: "GRAPH_UPDATED" });
+  return state.importedMeta;
+}
+
+function parseAdblockDomainRules(text) {
+  const hosts = new Set();
+
+  (text || "").split(/\r?\n/).forEach((rawLine) => {
+    const host = parseAdblockDomainRule(rawLine);
+    if (host) {
+      hosts.add(host);
+    }
+  });
+
+  return Array.from(hosts);
+}
+
+function parseAdblockDomainRule(rawLine) {
+  const line = String(rawLine || "").trim();
+  if (!line || line.startsWith("!") || line.startsWith("[") || line.startsWith("@@")) {
+    return "";
+  }
+  if (line.includes("##") || line.includes("#@#") || line.includes("#?#") || line.includes("#$#")) {
+    return "";
+  }
+  if (!line.startsWith("||")) {
+    return "";
+  }
+
+  const optionsIndex = line.indexOf("$");
+  const filter = optionsIndex === -1 ? line : line.slice(0, optionsIndex);
+  const options = optionsIndex === -1 ? "" : line.slice(optionsIndex + 1).toLowerCase();
+  if (options.includes("badfilter") || options.includes("domain=") || options.includes("~third-party")) {
+    return "";
+  }
+
+  const pattern = filter.slice(2);
+  const separatorIndex = pattern.search(/[\/\^\*\?\|]/);
+  const host = separatorIndex === -1 ? pattern : pattern.slice(0, separatorIndex);
+  const separator = separatorIndex === -1 ? "" : pattern[separatorIndex];
+
+  if (separator && separator !== "^") {
+    return "";
+  }
+
+  const normalizedHost = normalizeBlockedHost(host);
+  return isValidImportedHost(normalizedHost) ? normalizedHost : "";
+}
+
+function isValidImportedHost(host) {
+  if (!host || host.length > 253 || !host.includes(".")) {
+    return false;
+  }
+  if (!/^[a-z0-9.-]+$/.test(host) || host.includes("..") || host.startsWith(".") || host.endsWith(".")) {
+    return false;
+  }
+  return host.split(".").every((part) => {
+    return part.length > 0 && part.length <= 63 && !part.startsWith("-") && !part.endsWith("-");
+  });
+}
+
+function getBlockRulesPayload() {
+  return {
+    autoBlockEnabled: state.autoBlockEnabled,
+    autoBlocklistSize: BUILTIN_BLOCKLIST.length + getImportedHostCount(),
+    autoBlockedHosts: getAutoBlockedHosts(),
+    blockedHosts: getBlockedHosts(),
+    manualBlockedHosts: getManualBlockedHosts(),
+    allowedHosts: getAllowedHosts(),
+    importedHostCount: getImportedHostCount(),
+    importedMeta: state.importedMeta,
+    maxDynamicRules: CHROME_MAX_DYNAMIC_RULES,
+    ruleBudget: MAX_ACTIVE_BLOCK_RULES
+  };
+}
+
+function createBlockRulesMessage() {
+  return {
+    type: "BLOCK_RULES_UPDATED",
+    ...getBlockRulesPayload()
+  };
 }
 
 function makeGraph(tabId, pageUrl = "", title = "") {
@@ -354,6 +804,18 @@ function pickSourceHost(details, graph, pending) {
 
 function requestKey(details) {
   return `${details.tabId}:${details.requestId}`;
+}
+
+function clearPendingRequestsForTab(tabId) {
+  Array.from(pendingRequests.keys()).forEach((key) => {
+    if (key.startsWith(`${tabId}:`)) {
+      pendingRequests.delete(key);
+    }
+  });
+}
+
+function clearAllPendingRequests() {
+  pendingRequests.clear();
 }
 
 function recordRequest(details, extra = {}) {
@@ -490,11 +952,22 @@ function getAllGraphs() {
 
 function annotateGraph(graph) {
   graph.blockedHosts = getBlockedHosts();
+  graph.manualBlockedHosts = getManualBlockedHosts();
+  graph.autoBlockedHosts = getAutoBlockedHosts();
+  graph.allowedHosts = getAllowedHosts();
+  graph.autoBlockEnabled = state.autoBlockEnabled;
+  graph.autoBlocklistSize = BUILTIN_BLOCKLIST.length + getImportedHostCount();
+  graph.importedHostCount = getImportedHostCount();
+  graph.importedMeta = state.importedMeta;
+  graph.maxDynamicRules = CHROME_MAX_DYNAMIC_RULES;
+  graph.ruleBudget = MAX_ACTIVE_BLOCK_RULES;
   Object.values(graph.nodes || {}).forEach((node) => {
     node.blocked = isBlockedHost(node.id);
+    node.autoBlocked = isAutoBlockedHost(node.id);
   });
   (graph.requests || []).forEach((request) => {
     request.blocked = isBlockedHost(request.target);
+    request.autoBlocked = isAutoBlockedHost(request.target);
   });
   return graph;
 }
@@ -574,8 +1047,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({
         ok: true,
         graph: getSerializableGraph(message.tabId),
-        blockedHosts: getBlockedHosts(),
-        paused: state.paused
+        paused: state.paused,
+        ...getBlockRulesPayload()
       });
       return;
     }
@@ -584,28 +1057,33 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({
         ok: true,
         graphs: getAllGraphs(),
-        blockedHosts: getBlockedHosts(),
-        paused: state.paused
+        paused: state.paused,
+        ...getBlockRulesPayload()
       });
       return;
     }
 
     if (type === "CLEAR_TAB") {
       const graph = resetGraph(message.tabId, message.pageUrl || "", message.title || "");
-      sendResponse({ ok: true, graph: annotateGraph(structuredClone(graph)), blockedHosts: getBlockedHosts(), paused: state.paused });
+      clearPendingRequestsForTab(message.tabId);
+      sendResponse({ ok: true, graph: annotateGraph(structuredClone(graph)), paused: state.paused, ...getBlockRulesPayload() });
       return;
     }
 
     if (type === "CLEAR_ALL") {
       state.tabs = {};
+      clearAllPendingRequests();
       scheduleSave();
       sendRuntimeMessage({ type: "GRAPH_UPDATED" });
-      sendResponse({ ok: true, graphs: [], blockedHosts: getBlockedHosts(), paused: state.paused });
+      sendResponse({ ok: true, graphs: [], paused: state.paused, ...getBlockRulesPayload() });
       return;
     }
 
     if (type === "SET_PAUSED") {
       state.paused = Boolean(message.paused);
+      if (state.paused) {
+        clearAllPendingRequests();
+      }
       scheduleSave();
       sendRuntimeMessage({ type: "GRAPH_UPDATED" });
       sendResponse({ ok: true, paused: state.paused });
@@ -614,13 +1092,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
     if (type === "BLOCK_HOST") {
       const host = await blockHost(message.host);
-      sendResponse({ ok: true, host, blockedHosts: getBlockedHosts() });
+      sendResponse({ ok: true, host, ...getBlockRulesPayload() });
       return;
     }
 
     if (type === "UNBLOCK_HOST") {
       const host = await unblockHost(message.host);
-      sendResponse({ ok: true, host, blockedHosts: getBlockedHosts() });
+      sendResponse({ ok: true, host, ...getBlockRulesPayload() });
+      return;
+    }
+
+    if (type === "SET_AUTO_BLOCK_ENABLED") {
+      const autoBlockEnabled = await setAutoBlockEnabled(message.enabled);
+      sendResponse({ ok: true, autoBlockEnabled, ...getBlockRulesPayload() });
+      return;
+    }
+
+    if (type === "IMPORT_EASYLISTS") {
+      const importedMeta = await importEasyLists();
+      sendResponse({ ok: true, importedMeta, ...getBlockRulesPayload() });
       return;
     }
 
