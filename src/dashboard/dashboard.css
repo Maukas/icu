@@ -132,15 +132,84 @@ h1 {
   font-size: 12px;
 }
 
+.capture-status {
+  min-height: 30px;
+  padding: 7px 10px;
+  border: 1px solid #c8e6dc;
+  border-radius: 8px;
+  background: #edf8f4;
+  color: var(--green);
+  font-size: 13px;
+  font-weight: 900;
+}
+
+.capture-status.is-paused {
+  border-color: #f0d3a6;
+  background: #fff8ec;
+  color: var(--orange);
+}
+
 .control-strip {
   display: flex;
+  flex-wrap: wrap;
   align-items: end;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 16px;
   padding: 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--panel);
+}
+
+.toggle-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+.toggle-field input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--blue);
+}
+
+.control-strip .zoom-controls {
+  margin-left: auto;
+}
+
+.sync-button {
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fbfcfe;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 900;
+  cursor: pointer;
+}
+
+.sync-button:hover:not(:disabled) {
+  border-color: var(--blue);
+}
+
+.sync-button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
+.import-status {
+  align-self: center;
+  min-height: 18px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 800;
+  overflow-wrap: anywhere;
 }
 
 .select-field {
@@ -323,6 +392,10 @@ h1 {
   stroke: #111827;
 }
 
+.node.is-blocked .node-label {
+  fill: #111827;
+}
+
 .node.is-selected .node-circle {
   stroke: var(--ink);
   stroke-width: 3;
@@ -414,6 +487,13 @@ dd {
   font-size: 11px;
   font-weight: 900;
   text-transform: uppercase;
+}
+
+.auto-block-status {
+  padding: 0 14px 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 800;
 }
 
 .pill-list {

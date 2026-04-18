@@ -41,6 +41,8 @@
         </div>
       </section>
 
+      <div id="captureStatus" class="capture-status">Capture active</div>
+
       <section class="graph-tools" aria-label="Controle du graphe">
         <label class="select-field">
           <span>Type</span>
@@ -48,6 +50,11 @@
             <option value="all">Tous les types</option>
           </select>
         </label>
+        <label class="toggle-field">
+          <input id="autoBlockToggle" type="checkbox">
+          <span>Auto pub/trackers</span>
+        </label>
+        <button id="importEasyListsButton" class="sync-button" type="button">Importer EasyList</button>
         <div class="zoom-controls" aria-label="Zoom">
           <button id="zoomOutButton" class="icon-button" type="button" title="Zoom arriere" aria-label="Zoom arriere">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11h14v2H5z"/></svg>
@@ -62,6 +69,7 @@
       </section>
 
       <section class="graph-panel" aria-label="Graphe des connexions">
+        <div id="importStatus" class="import-status">Liste integree active</div>
         <svg id="graph" class="graph" role="img" aria-label="Graphe des domaines connectes"></svg>
       </section>
 
