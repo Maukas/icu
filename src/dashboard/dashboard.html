@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>ICU Connection Graph</title>
+    <link rel="stylesheet" href="dashboard.css">
+  </head>
+  <body>
+    <main class="dashboard-shell">
+      <header class="dashboard-header">
+        <div>
+          <p class="eyebrow">ICU</p>
+          <h1>Connection Graph</h1>
+        </div>
+        <div class="header-actions" aria-label="Actions globales">
+          <button id="pauseButton" class="icon-button" type="button" title="Mettre en pause" aria-label="Mettre en pause">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>
+          </button>
+          <button id="clearAllButton" class="icon-button" type="button" title="Tout effacer" aria-label="Tout effacer">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 21c-.6 0-1-.2-1.4-.6S5 19.6 5 19V8H4V6h5V5h6v1h5v2h-1v11c0 .6-.2 1-.6 1.4s-.8.6-1.4.6H7Zm10-13H7v11h10V8Zm-8 9h2v-7H9v7Zm4 0h2v-7h-2v7Z"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <section class="metrics" aria-label="Statistiques">
+        <div class="metric">
+          <span id="metricRequests">0</span>
+          <small>requetes</small>
+        </div>
+        <div class="metric">
+          <span id="metricDomains">0</span>
+          <small>domaines</small>
+        </div>
+        <div class="metric">
+          <span id="metricLinks">0</span>
+          <small>liaisons</small>
+        </div>
+        <div class="metric">
+          <span id="metricFailures">0</span>
+          <small>erreurs</small>
+        </div>
+      </section>
+
+      <section class="control-strip" aria-label="Controle du graphe">
+        <label class="select-field">
+          <span>Type</span>
+          <select id="typeFilter">
+            <option value="all">Tous les types</option>
+          </select>
+        </label>
+        <div class="zoom-controls" aria-label="Zoom">
+          <button id="zoomOutButton" class="icon-button" type="button" title="Zoom arriere" aria-label="Zoom arriere">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11h14v2H5z"/></svg>
+          </button>
+          <button id="zoomResetButton" class="icon-button" type="button" title="Reinitialiser le zoom" aria-label="Reinitialiser le zoom">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5a7 7 0 1 1-6.3 4H3.5A9 9 0 1 0 12 3V0L7 4l5 4V5z"/></svg>
+          </button>
+          <button id="zoomInButton" class="icon-button" type="button" title="Zoom avant" aria-label="Zoom avant">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
+          </button>
+        </div>
+      </section>
+
+      <section class="workspace">
+        <aside class="tab-list" aria-label="Onglets observes">
+          <h2>Onglets</h2>
+          <div id="tabList" class="tab-list-items"></div>
+        </aside>
+
+        <section class="graph-area" aria-label="Graphe">
+          <svg id="graph" class="graph" role="img" aria-label="Graphe des connexions"></svg>
+        </section>
+
+        <aside class="inspector" aria-label="Inspecteur">
+          <h2 id="selectedTitle">Aucun node</h2>
+          <div class="inspector-actions">
+            <button id="blockButton" class="block-button" type="button" disabled>Bloquer domaine</button>
+          </div>
+          <dl class="inspector-stats">
+            <div>
+              <dt>Requetes</dt>
+              <dd id="selectedRequests">0</dd>
+            </div>
+            <div>
+              <dt>Erreurs</dt>
+              <dd id="selectedFailures">0</dd>
+            </div>
+            <div>
+              <dt>Role</dt>
+              <dd id="selectedRole">-</dd>
+            </div>
+          </dl>
+          <div class="section-title">Domaines bloques</div>
+          <div id="blockedList" class="pill-list"></div>
+          <div class="section-title">Types</div>
+          <div id="typeList" class="pill-list"></div>
+          <div class="section-title">Requetes</div>
+          <div id="requestList" class="request-list"></div>
+        </aside>
+      </section>
+    </main>
+
+    <script src="../shared/graph-view.js"></script>
+    <script src="../shared/graph-utils.js"></script>
+    <script src="dashboard.js"></script>
+  </body>
+</html>
